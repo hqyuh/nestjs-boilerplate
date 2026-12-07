@@ -6,9 +6,10 @@ declare global {
   type UserJwtPayload = {
     id: string;
     email: string;
-    fisrtName: string;
+    firstName: string;
     lastName: string;
     role: string;
+    tokenType?: string;
     exp?: number;
     jti?: string;
   };

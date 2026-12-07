@@ -1,4 +1,4 @@
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -10,6 +10,7 @@ import { AccessControlLists, Token } from '@/common/enums/auth.enum';
 import { OAuthProvider } from '@/common/enums/oauth-provider.enum';
 import { ICacheService } from '@/module/cache/cache.interface';
 import { IJwtService } from '@/module/jwt/jwt.interface';
+import { IMailService } from '@/module/mail/mail.interface';
 import { UserEntity } from '../user/entities/user.entity';
 import { IUserService } from '../user/interface/user.interface';
 import { AuthService } from './auth.service';
@@ -81,10 +82,12 @@ describe('AuthService', () => {
     save: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
     find: ReturnType<typeof vi.fn>;
+    findOne: ReturnType<typeof vi.fn>;
   };
   let googleTokenVerifier: Mocked<Pick<GoogleTokenVerifier, 'verify'>>;
   let facebookTokenVerifier: Mocked<Pick<FacebookTokenVerifier, 'verify'>>;
   let i18n: Mocked<I18nService>;
+  let mailService: Mocked<IMailService>;
 
   beforeEach(async () => {
     jwtService = {
@@ -113,8 +116,11 @@ describe('AuthService', () => {
       removeUserById: vi.fn(),
       updateUserById: vi.fn(),
       getOne: vi.fn(),
+      getUserWithCredentials: vi.fn(),
       create: vi.fn(),
     } as unknown as Mocked<IUserService>;
+
+    mailService = { send: vi.fn().mockResolvedValue(undefined) };
 
     i18n = {
       t: vi.fn().mockImplementation((key: string) => Promise.resolve(key)),
@@ -129,6 +135,7 @@ describe('AuthService', () => {
       save: vi.fn().mockResolvedValue({}),
       update: vi.fn().mockResolvedValue({ affected: 1 }),
       find: vi.fn().mockResolvedValue([]),
+      findOne: vi.fn().mockResolvedValue(null),
     };
     googleTokenVerifier = {
       verify: vi.fn(),
@@ -149,6 +156,7 @@ describe('AuthService', () => {
         { provide: GoogleTokenVerifier, useValue: googleTokenVerifier },
         { provide: FacebookTokenVerifier, useValue: facebookTokenVerifier },
         { provide: I18nService, useValue: i18n },
+        { provide: IMailService, useValue: mailService },
       ],
     }).compile();
 
@@ -195,7 +203,7 @@ describe('AuthService', () => {
         expect.objectContaining({
           id: 'user-id',
           email: loginDto.email,
-          fisrtName: 'John',
+          firstName: 'John',
           lastName: 'Doe',
           role: 'user',
         }),
@@ -321,6 +329,32 @@ describe('AuthService', () => {
       });
       expect(result.data).toEqual({ success: true });
       expect(result.messages).toBe('auth.register_success');
+    });
+  });
+
+  describe('soft-deleted accounts', () => {
+    const deleted = { id: 'user-id', email: 'gone@example.com', deletedAt: new Date() };
+    const profile = { providerAccountId: 'google-id', email: deleted.email };
+
+    beforeEach(() => {
+      configService.getOrThrow.mockReturnValue(APP_CONFIG);
+      userService.getOne.mockResolvedValue(deleted as never);
+    });
+
+    it('answers register with a conflict', async () => {
+      await expect(
+        service.register({ email: deleted.email, password: 'password1', firstName: 'Go', lastName: 'Ne' })
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(userService.getOne).toHaveBeenCalledWith({ where: { email: deleted.email }, withDeleted: true });
+      expect(userService.create).not.toHaveBeenCalled();
+    });
+
+    it.each([null, { user: null }])('refuses social login (linked account: %s)', async (linked) => {
+      oauthAccountRepo.findOne.mockResolvedValue(linked);
+
+      await expect(service.loginWithGoogle(profile, buildMockResponse())).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(userService.create).not.toHaveBeenCalled();
+      expect(oauthAccountRepo.save).not.toHaveBeenCalled();
     });
   });
 
@@ -543,10 +577,12 @@ describe('AuthService', () => {
         if (key === 'app.jwt') return APP_CONFIG.jwt;
         return undefined;
       });
-      jwtService.verify
-        .mockResolvedValueOnce({ id: 'user-id', jti: 'old-access-jti' } as never)
-        .mockResolvedValueOnce({ id: 'user-id', jti: 'old-refresh-jti' } as never);
+      jwtService.verify.mockImplementation(async (token) => {
+        if (token !== tokens.refreshToken) throw new Error('jwt expired');
+        return { id: 'user-id', jti: 'old-refresh-jti' } as never;
+      });
       userService.getOne.mockResolvedValue(mockUser as never);
+      userSessionRepo.findOne.mockResolvedValue({ accessJti: 'old-access-jti' });
     });
 
     it('throws UnauthorizedException when cached refresh token is missing', async () => {
@@ -560,6 +596,14 @@ describe('AuthService', () => {
       cacheService.get.mockResolvedValue('different-refresh');
 
       await expect(service.refreshToken(tokens, buildMockResponse())).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+
+    it('signs each token with its own type', async () => {
+      cacheService.get.mockResolvedValue(tokens.refreshToken);
+
+      await service.refreshToken(tokens, buildMockResponse());
+
+      expect(jwtService.sign.mock.calls.map(([payload]) => payload.tokenType)).toEqual([Token.ACCESS, Token.REFRESH]);
     });
 
     it('rotates tokens and returns success response on valid refresh', async () => {
@@ -651,6 +695,65 @@ describe('AuthService', () => {
     });
   });
 
+  describe('forgot and reset password', () => {
+    const user = { id: 'user-id', email: 'user@example.com' };
+
+    beforeEach(() => {
+      configService.getOrThrow.mockReturnValue('http://localhost/reset-password');
+    });
+
+    it('answers the same way and sends nothing for an unknown email', async () => {
+      userService.getOne.mockResolvedValue(null);
+
+      const result = await service.forgotPassword({ email: 'nobody@example.com' });
+
+      expect(result.data).toEqual({ success: true });
+      expect(cacheService.set).not.toHaveBeenCalled();
+      expect(mailService.send).not.toHaveBeenCalled();
+    });
+
+    it('stores only a hash of the token and mails the link', async () => {
+      userService.getOne.mockResolvedValue(user as never);
+
+      await service.forgotPassword({ email: user.email });
+      await vi.waitFor(() => expect(mailService.send).toHaveBeenCalled());
+
+      const [, options] = i18n.t.mock.calls.find(([key]) => key === 'auth.reset_password_mail_text') as any;
+      const token = new URL(options.args.url).searchParams.get('token');
+      expect(token).toHaveLength(64);
+      expect(JSON.stringify(cacheService.set.mock.calls)).not.toContain(token);
+    });
+
+    it('rejects an unknown token', async () => {
+      cacheService.get.mockResolvedValue(undefined as never);
+
+      await expect(service.resetPassword({ token: 'nope', newPassword: 'password2' })).rejects.toBeInstanceOf(
+        BadRequestException
+      );
+      expect(userService.updateUserById).not.toHaveBeenCalled();
+    });
+
+    it('rejects a token another request has just used', async () => {
+      cacheService.get.mockResolvedValue(user.id);
+      cacheService.delete.mockResolvedValue(false);
+
+      await expect(service.resetPassword({ token: 'used', newPassword: 'password2' })).rejects.toBeInstanceOf(
+        BadRequestException
+      );
+      expect(userService.updateUserById).not.toHaveBeenCalled();
+    });
+
+    it('sets the new password and revokes every session', async () => {
+      cacheService.get.mockResolvedValue(user.id);
+      cacheService.delete.mockResolvedValue(true);
+
+      await service.resetPassword({ token: 'valid', newPassword: 'password2' });
+
+      expect(userService.updateUserById).toHaveBeenCalledWith(user.id, { password: 'password2' });
+      expect(userSessionRepo.find).toHaveBeenCalledWith({ where: { userId: user.id, revokedAt: expect.anything() } });
+    });
+  });
+
   describe('changePassword', () => {
     const dto: ChangePasswordDto = {
       currentPassword: 'password1',
@@ -663,7 +766,7 @@ describe('AuthService', () => {
     };
 
     beforeEach(() => {
-      userService.getOne.mockResolvedValue(user as never);
+      userService.getUserWithCredentials.mockResolvedValue(user as never);
       vi.mocked(verify).mockResolvedValue(true as never);
       userService.updateUserById.mockResolvedValue(user as never);
     });

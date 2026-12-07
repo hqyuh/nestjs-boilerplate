@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res, UseGuards } fr
 import { ConfigService } from '@nestjs/config';
 import { AuthGuard } from '@nestjs/passport';
 import { ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
+import { minutes, Throttle } from '@nestjs/throttler';
 import { Request, Response } from 'express';
 import { ApiController } from '@/common/base/base.swagger';
 import { SuccessResponse } from '@/common/base/success-response';
@@ -15,10 +16,12 @@ import {
   AuthTokens,
   ChangePasswordDto,
   FacebookAccessTokenDto,
+  ForgotPasswordDto,
   GoogleIdTokenDto,
   LoginDTO,
   OauthProfileDto,
   RegisterDTO,
+  ResetPasswordDto,
 } from './dto/auth.dto';
 
 @Controller({ path: 'auth', version: ['1', '2'] })
@@ -150,6 +153,22 @@ export class AuthController {
   @ApiOperation({ summary: 'Change password. Set logoutAll to revoke other device sessions.' })
   async changePassword(@User() user: UserJwtPayload, @Body() dto: ChangePasswordDto) {
     return this.authService.changePassword(user.id, user.jti, dto);
+  }
+
+  @Post('forgot-password')
+  @HttpCode(200)
+  @Throttle({ long: { limit: 5, ttl: minutes(1) } })
+  @ApiOperation({ summary: 'Mail a reset password link. The response is the same for unknown emails.' })
+  async forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.authService.forgotPassword(dto);
+  }
+
+  @Post('reset-password')
+  @HttpCode(200)
+  @Throttle({ long: { limit: 5, ttl: minutes(1) } })
+  @ApiOperation({ summary: 'Set a new password with the mailed token and revoke every session.' })
+  async resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto);
   }
 
   private oauthWebCallback(

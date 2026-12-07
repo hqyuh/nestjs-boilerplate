@@ -1,4 +1,5 @@
 import { hash } from 'argon2';
+import { Exclude } from 'class-transformer';
 import { BeforeInsert, BeforeUpdate, Column, Entity, Index, JoinColumn, ManyToOne, OneToMany } from 'typeorm';
 import { OAuthAccountEntity } from '@/apis/auth/entities/oauth-account.entity';
 import { UserSessionEntity } from '@/apis/auth/entities/user-session.entity';
@@ -21,7 +22,8 @@ export class UserEntity extends BaseUuidEntity {
   @Column({ name: 'last_name', type: 'varchar', nullable: true })
   lastName: string | null;
 
-  @Column({ name: 'password', type: 'text', nullable: true })
+  @Exclude()
+  @Column({ name: 'password', type: 'text', nullable: true, select: false })
   password: string | null;
 
   @Column({ name: 'phone_number', type: 'varchar', nullable: true })

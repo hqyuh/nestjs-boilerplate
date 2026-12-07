@@ -2,7 +2,7 @@ import { NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { type Mocked, vi } from 'vitest';
+import { type Mock, type Mocked, vi } from 'vitest';
 import { RoleEntity } from '@/apis/roles/entities/role.entity';
 import { ICacheService } from '@/module/cache/cache.interface';
 
@@ -17,10 +17,10 @@ vi.mock('typeorm-transactional', () => ({
 
 import { verify } from 'argon2';
 
-import { CreateUserDto } from '../dto/create-user.dto';
-import { UpdateUserByIdDto } from '../dto/update-user-by-id.dto';
-import { UserEntity } from '../entities/user.entity';
-import { UserRepository } from '../user.repository';
+import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserByIdDto } from './dto/update-user-by-id.dto';
+import { UserEntity } from './entities/user.entity';
+import { UserRepository } from './user.repository';
 import { UserService } from './user.service';
 
 const buildEntity = (overrides: Partial<UserEntity> = {}): UserEntity => {
@@ -37,7 +37,7 @@ const buildEntity = (overrides: Partial<UserEntity> = {}): UserEntity => {
   return entity as UserEntity;
 };
 
-describe('UserService (v1)', () => {
+describe('UserService', () => {
   let service: UserService;
   let userRepository: UserRepository;
   let userRepo: Mocked<Repository<UserEntity>>;
@@ -85,22 +85,28 @@ describe('UserService (v1)', () => {
   });
 
   describe('validateUserByEmailPassword', () => {
+    let withPassword: Mock<UserRepository['getUserWithCredentials']>;
+
+    beforeEach(() => {
+      withPassword = vi.spyOn(userRepository, 'getUserWithCredentials');
+    });
+
     it('throws when user is not found', async () => {
-      userRepo.findOne.mockResolvedValue(null);
+      withPassword.mockResolvedValue(null);
 
       await expect(service.validateUserByEmailPassword('a@b.com', 'pw')).rejects.toBeInstanceOf(UnauthorizedException);
       expect(verify).not.toHaveBeenCalled();
     });
 
     it('throws when user has no password', async () => {
-      userRepo.findOne.mockResolvedValue(buildEntity({ password: null as never }));
+      withPassword.mockResolvedValue(buildEntity({ password: null as never }));
 
       await expect(service.validateUserByEmailPassword('a@b.com', 'pw')).rejects.toBeInstanceOf(UnauthorizedException);
       expect(verify).not.toHaveBeenCalled();
     });
 
     it('throws when password does not match', async () => {
-      userRepo.findOne.mockResolvedValue(buildEntity());
+      withPassword.mockResolvedValue(buildEntity());
       vi.mocked(verify).mockResolvedValue(false);
 
       await expect(service.validateUserByEmailPassword('a@b.com', 'pw')).rejects.toBeInstanceOf(UnauthorizedException);
@@ -108,7 +114,7 @@ describe('UserService (v1)', () => {
 
     it('returns the user on success', async () => {
       const user = buildEntity();
-      userRepo.findOne.mockResolvedValue(user);
+      withPassword.mockResolvedValue(user);
       vi.mocked(verify).mockResolvedValue(true);
 
       await expect(service.validateUserByEmailPassword('a@b.com', 'pw')).resolves.toBe(user);

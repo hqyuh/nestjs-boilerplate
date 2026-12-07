@@ -1,11 +1,18 @@
-import { randomUUID } from 'node:crypto';
-import { ConflictException, Inject, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { randomBytes, randomUUID } from 'node:crypto';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { verify } from 'argon2';
 import { CacheableItem } from 'cacheable';
 import { Response } from 'express';
-import { I18nService } from 'nestjs-i18n';
+import { I18nContext, I18nService } from 'nestjs-i18n';
 import { IsNull, Not, Repository } from 'typeorm';
 import { RoleEnum } from '@/apis/roles/roles.enum';
 import { SuccessResponse } from '@/common/base/success-response';
@@ -16,10 +23,20 @@ import { Result } from '@/common/types/auth.dto';
 import { ICacheService } from '@/module/cache/cache.interface';
 import { AppConfig, JWTConfig } from '@/module/configs/interfaces/config.interface';
 import { IJwtService } from '@/module/jwt/jwt.interface';
+import { IMailService } from '@/module/mail/mail.interface';
 import { UserEntity } from '../user/entities/user.entity';
 import { IUserService } from '../user/interface/user.interface';
 import { IAuthService } from './auth.interface';
-import { AuthTokens, ChangePasswordDto, LoginDTO, OauthProfileDto, RegisterDTO } from './dto/auth.dto';
+import { PASSWORD_RESET_TTL_MINUTES, passwordResetKeyByToken, passwordResetKeyByUser } from './auth.utils';
+import {
+  AuthTokens,
+  ChangePasswordDto,
+  ForgotPasswordDto,
+  LoginDTO,
+  OauthProfileDto,
+  RegisterDTO,
+  ResetPasswordDto,
+} from './dto/auth.dto';
 import { OAuthAccountEntity } from './entities/oauth-account.entity';
 import { UserSessionEntity } from './entities/user-session.entity';
 import { FacebookTokenVerifier } from './facebook-token.verifier';
@@ -60,7 +77,8 @@ export class AuthService implements IAuthService {
     @InjectRepository(UserSessionEntity) private readonly userSessionRepo: Repository<UserSessionEntity>,
     private readonly googleTokenVerifier: GoogleTokenVerifier,
     private readonly facebookTokenVerifier: FacebookTokenVerifier,
-    private readonly i18n: I18nService
+    private readonly i18n: I18nService,
+    @Inject(IMailService) private readonly mailService: IMailService
   ) {}
 
   async login(loginUserDto: LoginDTO, response: Response, deviceName?: string): Promise<SuccessResponse<AuthTokens>> {
@@ -110,8 +128,8 @@ export class AuthService implements IAuthService {
   }
 
   async register(registerDto: RegisterDTO): Promise<SuccessResponse<Result>> {
-    // Check if user already exists
-    const user = await this.userService.getOne({ where: { email: registerDto.email } });
+    // A soft-deleted row still owns its email, so it counts as existing
+    const user = await this.userService.getOne({ where: { email: registerDto.email }, withDeleted: true });
 
     // If user already exists, throw conflict exception
     if (user) throw new ConflictException(this.i18n.t('auth.conflict_user'));
@@ -164,7 +182,14 @@ export class AuthService implements IAuthService {
       relations: { user: { role: true } },
     });
 
-    let user = existingOauth?.user ?? (await this.userService.getOne({ where: { email: profile.email } }));
+    let user =
+      existingOauth?.user ?? (await this.userService.getOne({ where: { email: profile.email }, withDeleted: true }));
+
+    // The relation of a linked account comes back empty when its user is soft-deleted.
+    if ((existingOauth && !existingOauth.user) || user?.deletedAt) {
+      throw new UnauthorizedException(await this.i18n.t('auth.account_deleted'));
+    }
+
     if (!user) {
       user = await this.userService.create({
         email: profile.email,
@@ -204,7 +229,7 @@ export class AuthService implements IAuthService {
     const payload: JwtPayload = {
       id: user.id,
       email: user.email,
-      fisrtName: user.firstName,
+      firstName: user.firstName,
       lastName: user.lastName,
       role: user.role?.name ?? RoleEnum.USER,
     };
@@ -255,14 +280,20 @@ export class AuthService implements IAuthService {
     const { expirationTime, refreshTime } = this.configService.getOrThrow<JWTConfig>('app.jwt');
 
     const [accessToken, refreshToken] = await Promise.all([
-      this.jwtService.sign(payload, {
-        expiresIn: expirationTime,
-        jwtid: accessJti,
-      }),
-      this.jwtService.sign(payload, {
-        expiresIn: refreshTime,
-        jwtid: refreshJti,
-      }),
+      this.jwtService.sign(
+        { ...payload, tokenType: Token.ACCESS },
+        {
+          expiresIn: expirationTime,
+          jwtid: accessJti,
+        }
+      ),
+      this.jwtService.sign(
+        { ...payload, tokenType: Token.REFRESH },
+        {
+          expiresIn: refreshTime,
+          jwtid: refreshJti,
+        }
+      ),
     ]);
 
     return { accessToken, refreshToken, accessJti, refreshJti };
@@ -278,8 +309,7 @@ export class AuthService implements IAuthService {
       cookie: { sameSite, maxAge },
     } = this.configService.getOrThrow<AppConfig>('app');
 
-    // verify refresh token
-    const accessPayload = await this.jwtService.verify(authTokens.accessToken);
+    // The access token is not read: it has usually expired by the time a client refreshes.
     const refreshPayload = await this.jwtService.verify(authTokens.refreshToken);
 
     const user = await this.userService.getOne({ where: { id: refreshPayload.id } });
@@ -289,12 +319,16 @@ export class AuthService implements IAuthService {
       `${AccessControlLists.WHITE}:${Token.REFRESH}:${refreshPayload.jti}`
     );
 
-    if (!cachedRefreshToken || cachedRefreshToken !== authTokens.refreshToken) {
-      throw new UnauthorizedException(await this.i18n.t('auth.access_denied'));
+    if (!user || !cachedRefreshToken || cachedRefreshToken !== authTokens.refreshToken) {
+      throw new UnauthorizedException(this.i18n.t('auth.access_denied'));
     }
 
+    const session = await this.userSessionRepo.findOne({
+      where: { refreshJti: refreshPayload.jti, revokedAt: IsNull() },
+    });
+
     this.cacheService.deleteMany([
-      `${AccessControlLists.WHITE}:${Token.ACCESS}:${accessPayload.jti}`,
+      ...(session ? [`${AccessControlLists.WHITE}:${Token.ACCESS}:${session.accessJti}`] : []),
       `${AccessControlLists.WHITE}:${Token.REFRESH}:${refreshPayload.jti}`,
     ]);
 
@@ -302,7 +336,7 @@ export class AuthService implements IAuthService {
     const payload: JwtPayload = {
       id: user.id,
       email: user.email,
-      fisrtName: user.firstName,
+      firstName: user.firstName,
       lastName: user.lastName,
       role: user.role?.name ?? RoleEnum.USER,
     };
@@ -399,17 +433,18 @@ export class AuthService implements IAuthService {
     accessJti: string | undefined,
     dto: ChangePasswordDto
   ): Promise<SuccessResponse<Result>> {
-    const user = await this.userService.getOne({ where: { id: userId } });
+    const user = await this.userService.getUserWithCredentials({ id: userId });
     if (!user?.password) {
-      throw new UnauthorizedException(await this.i18n.t('auth.invalid_password'));
+      throw new UnauthorizedException(this.i18n.t('auth.invalid_password'));
     }
 
     const matches = await verify(user.password, dto.currentPassword);
     if (!matches) {
-      throw new UnauthorizedException(await this.i18n.t('auth.invalid_password'));
+      throw new UnauthorizedException(this.i18n.t('auth.invalid_password'));
     }
 
     await this.userService.updateUserById(userId, { password: dto.newPassword });
+    await this.revokeResetToken(userId);
 
     if (dto.logoutAll) {
       await this.revokeOtherSessions(userId, accessJti);
@@ -419,6 +454,69 @@ export class AuthService implements IAuthService {
       data: { success: true },
       message: await this.i18n.t('auth.change_password_success'),
     });
+  }
+
+  async forgotPassword(dto: ForgotPasswordDto): Promise<SuccessResponse<Result>> {
+    const user = await this.userService.getOne({ where: { email: dto.email } });
+
+    if (user) {
+      const token = randomBytes(32).toString('hex');
+      const ttl = PASSWORD_RESET_TTL_MINUTES * 60 * 1000;
+
+      await this.revokeResetToken(user.id);
+      await this.cacheService.set(passwordResetKeyByToken(token), user.id, ttl);
+      await this.cacheService.set(passwordResetKeyByUser(user.id), passwordResetKeyByToken(token), ttl);
+
+      void this.sendResetPasswordMail(user.email, token);
+    }
+
+    return new SuccessResponse({
+      data: { success: true },
+      message: await this.i18n.t('auth.forgot_password_success'),
+    });
+  }
+
+  async resetPassword(dto: ResetPasswordDto): Promise<SuccessResponse<Result>> {
+    const key = passwordResetKeyByToken(dto.token);
+    const userId = await this.cacheService.get(key);
+
+    // `delete` succeeds for one caller only, which makes the token single use.
+    if (!userId || !(await this.cacheService.delete(key))) {
+      throw new BadRequestException(await this.i18n.t('auth.invalid_reset_token'));
+    }
+
+    await this.userService.updateUserById(userId, { password: dto.newPassword });
+    await this.cacheService.delete(passwordResetKeyByUser(userId));
+    await this.revokeOtherSessions(userId);
+
+    return new SuccessResponse({
+      data: { success: true },
+      message: await this.i18n.t('auth.reset_password_success'),
+    });
+  }
+
+  private async sendResetPasswordMail(email: string, token: string): Promise<void> {
+    try {
+      const url = new URL(this.configService.getOrThrow<string>('app.resetPasswordUrl'));
+      url.searchParams.set('token', token);
+      const options = {
+        lang: I18nContext.current()?.lang,
+        args: { url: url.toString(), minutes: PASSWORD_RESET_TTL_MINUTES },
+      };
+
+      await this.mailService.send({
+        to: email,
+        subject: await this.i18n.t('auth.reset_password_mail_subject', options),
+        text: await this.i18n.t('auth.reset_password_mail_text', options),
+      });
+    } catch (error) {
+      this.logger.error(`Could not send reset password mail: ${(error as Error).message}`);
+    }
+  }
+
+  private async revokeResetToken(userId: string): Promise<void> {
+    const key = await this.cacheService.get(passwordResetKeyByUser(userId));
+    if (key) await this.cacheService.deleteMany([key, passwordResetKeyByUser(userId)]);
   }
 
   private async persistUserSession(params: PersistUserSessionParams): Promise<void> {

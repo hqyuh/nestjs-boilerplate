@@ -6,24 +6,18 @@ import { CacheModule } from '@/module/cache/cache.module';
 
 import { UserEntity } from './entities/user.entity';
 import { IUserService } from './interface/user.interface';
+import { UserController } from './user.controller';
 import { UserRepository } from './user.repository';
-import { UserController as UserControllerV1 } from './v1/user.controller';
-import { UserService as UserServiceV1 } from './v1/user.service';
-import { UserController as UserControllerV2 } from './v2/user.controller';
-import { UserService as UserServiceV2 } from './v2/user.service';
+import { UserService } from './user.service';
 
 @Module({
   imports: [TypeOrmModule.forFeature([UserEntity, RoleEntity]), CacheModule, AbilityModule],
-  controllers: [UserControllerV1, UserControllerV2],
+  controllers: [UserController],
   providers: [
     UserRepository,
     {
       provide: IUserService,
-      useClass: UserServiceV1,
-    },
-    {
-      provide: IUserService,
-      useClass: UserServiceV2,
+      useClass: UserService,
     },
   ],
   exports: [IUserService],

@@ -21,6 +21,10 @@ export class JwtStrategy extends PassportStrategy(Strategy, AuthStrategy.USER_JW
     });
   }
   async validate(request: Request, payload: UserJwtPayload) {
+    if (payload?.tokenType !== Token.ACCESS) {
+      throw new UnauthorizedException('invalid token type');
+    }
+
     const accessToken = ExtractJwt.fromAuthHeaderAsBearerToken()(request);
     const accessJti = payload?.jti;
     if (accessToken) {

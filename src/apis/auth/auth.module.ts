@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { UserModule } from '@/apis/user/user.module';
 import { CacheModule } from '@/module/cache/cache.module';
 import { JwtModule } from '@/module/jwt/jwt.module';
+import { MailModule } from '@/module/mail/mail.module';
 
 import { AuthController } from './auth.controller';
 import { IAuthService } from './auth.interface';
@@ -23,6 +24,7 @@ import { RefreshJwtStrategy } from './strategies/jwt/refresh-jwt.strategy';
     UserModule,
     CacheModule,
     JwtModule,
+    MailModule,
     TypeOrmModule.forFeature([OAuthAccountEntity, UserSessionEntity]),
   ],
   controllers: [AuthController],

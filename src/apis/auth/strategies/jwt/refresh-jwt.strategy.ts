@@ -23,6 +23,10 @@ export class RefreshJwtStrategy extends PassportStrategy(Strategy, AuthStrategy.
   }
 
   async validate(req: Request, payload: UserJwtPayload) {
+    if (payload?.tokenType !== Token.REFRESH) {
+      throw new UnauthorizedException('invalid token type');
+    }
+
     const refreshToken = req.cookies[`${Token.REFRESH}`];
     const refreshJti = payload?.jti;
 

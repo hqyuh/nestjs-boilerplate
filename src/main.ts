@@ -4,6 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import compression from 'compression';
 import cookieParser from 'cookie-parser';
+import type { Request } from 'express';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import { AppModule } from '@/app.module';
@@ -30,6 +31,8 @@ export async function bootstrap(): Promise<NestExpressApplication> {
   app.use(helmet());
   app.use(compression());
   morgan.token('request-id', morganRequestIdToken);
+  // The reset password link and OAuth callbacks carry secrets in the query string.
+  morgan.token('url', (req: Request) => (req.originalUrl || req.url).replace(/([?&](?:token|code)=)[^&]*/g, '$1***'));
   const accessFormat =
     '[:request-id] :remote-addr - :remote-user [:date[clf]] ":method :url HTTP/:http-version" :status :res[content-length] :referrer :user-agent';
   app.use(
@@ -66,8 +69,7 @@ export async function bootstrap(): Promise<NestExpressApplication> {
     const parameters = {
       port,
       environment: nodeEnv,
-      documentationV1: `${url}/${GLOBAL_PATH}/v1/docs`,
-      documentationV2: `${url}/${GLOBAL_PATH}/v2/docs`,
+      documentation: `${url}/${GLOBAL_PATH}/v1/docs`,
     };
     logger.writeWithParameter(MsgIds.M002001, parameters);
   });

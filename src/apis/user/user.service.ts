@@ -2,14 +2,14 @@ import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/co
 import { InjectRepository } from '@nestjs/typeorm';
 import { verify } from 'argon2';
 import { PaginateQuery } from 'nestjs-paginate';
-import { DeepPartial, Repository } from 'typeorm';
+import { DeepPartial, FindOptionsWhere, Repository } from 'typeorm';
 import { RoleEntity } from '@/apis/roles/entities/role.entity';
 
-import { CreateUserDto } from '../dto/create-user.dto';
-import { UpdateUserByIdDto } from '../dto/update-user-by-id.dto';
-import { UserEntity } from '../entities/user.entity';
-import { IUserService } from '../interface/user.interface';
-import { UserRepository } from '../user.repository';
+import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserByIdDto } from './dto/update-user-by-id.dto';
+import { UserEntity } from './entities/user.entity';
+import { IUserService } from './interface/user.interface';
+import { UserRepository } from './user.repository';
 
 @Injectable()
 export class UserService implements IUserService {
@@ -19,7 +19,7 @@ export class UserService implements IUserService {
   ) {}
 
   async validateUserByEmailPassword(email: string, password: string): Promise<UserEntity> {
-    const user = await this.userRepository.getOne({ where: { email } });
+    const user = await this.userRepository.getUserWithCredentials({ email });
     if (!user) {
       throw new UnauthorizedException('Incorrect email or password');
     }
@@ -80,6 +80,10 @@ export class UserService implements IUserService {
       data.roleId = role.id;
     }
     return this.userRepository.create(data);
+  }
+
+  getUserWithCredentials(where: FindOptionsWhere<UserEntity>): Promise<UserEntity | null> {
+    return this.userRepository.getUserWithCredentials(where);
   }
 
   getOne(options: FindOptions<UserEntity>): Promise<UserEntity | null> {

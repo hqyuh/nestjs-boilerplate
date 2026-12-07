@@ -2,7 +2,15 @@ import { Response } from 'express';
 import { SuccessResponse } from '@/common/base/success-response';
 import { Result } from '@/common/types/auth.dto';
 
-import { AuthTokens, ChangePasswordDto, LoginDTO, OauthProfileDto, RegisterDTO } from './dto/auth.dto';
+import {
+  AuthTokens,
+  ChangePasswordDto,
+  ForgotPasswordDto,
+  LoginDTO,
+  OauthProfileDto,
+  RegisterDTO,
+  ResetPasswordDto,
+} from './dto/auth.dto';
 
 /**
  * Nest cannot inject an interface: TypeScript erases it at runtime.
@@ -43,6 +51,10 @@ export interface IAuthService {
   refreshToken(authTokens: AuthTokens, response: Response, deviceName?: string): Promise<SuccessResponse<AuthTokens>>;
 
   logout(authTokens: AuthTokens): Promise<SuccessResponse<Result>>;
+
+  forgotPassword(dto: ForgotPasswordDto): Promise<SuccessResponse<Result>>;
+
+  resetPassword(dto: ResetPasswordDto): Promise<SuccessResponse<Result>>;
 
   changePassword(
     userId: string,

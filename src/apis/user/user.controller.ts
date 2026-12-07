@@ -1,20 +1,33 @@
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { ApiBearerAuth } from '@nestjs/swagger';
 import { Paginate, PaginateQuery } from 'nestjs-paginate';
 import { ApiController, ApiCreate, ApiDelete, ApiGetAll, ApiGetOne, ApiUpdate } from '@/common/base/base.swagger';
+import { User } from '@/common/decorator/user.decorator';
 import { CheckAbilities } from '@/module/ability/abilities.decorator';
 import { AbilitiesGuard } from '@/module/ability/abilities.guard';
 
-import { AuthStrategy } from '../../auth/auth.const';
-import { PermissionEnum } from '../../permissions/permission.enum';
-import { CreateUserDto } from '../dto/create-user.dto';
-import { UpdateUserByIdDto } from '../dto/update-user-by-id.dto';
-import { UserEntity } from '../entities/user.entity';
-import { IUserService } from '../interface/user.interface';
-import { userPaginateConfig } from '../user.paginate';
+import { AuthStrategy } from '../auth/auth.const';
+import { PermissionEnum } from '../permissions/permission.enum';
+import { RoleEnum } from '../roles/roles.enum';
+import { CreateUserDto } from './dto/create-user.dto';
+import { UpdateUserByIdDto } from './dto/update-user-by-id.dto';
+import { UserEntity } from './entities/user.entity';
+import { IUserService } from './interface/user.interface';
+import { userPaginateConfig } from './user.paginate';
 
-@Controller({ path: 'user', version: '1' })
+@Controller({ path: 'user' })
 @ApiController('User')
 @ApiBearerAuth('accessToken')
 export class UserController {
@@ -48,7 +61,11 @@ export class UserController {
   @ApiUpdate(UserEntity, 'User')
   @UseGuards(AuthGuard(AuthStrategy.USER_JWT), AbilitiesGuard)
   @CheckAbilities({ action: PermissionEnum.UPDATE, subject: UserEntity })
-  update(@Param('id') id: string, @Body() updateUserDto: UpdateUserByIdDto) {
+  update(@User() user: UserJwtPayload, @Param('id') id: string, @Body() updateUserDto: UpdateUserByIdDto) {
+    // The ability check lets users update themselves, which must not include choosing their own role.
+    if (updateUserDto.roleId !== undefined && user.role !== RoleEnum.ADMIN) {
+      throw new ForbiddenException('Only an admin can change a role');
+    }
     return this.userService.updateUserById(id, updateUserDto);
   }
 

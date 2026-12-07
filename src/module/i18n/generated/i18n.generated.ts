@@ -14,6 +14,12 @@ export type I18nTranslations = {
         "invalid_password": string;
         "conflict_user": string;
         "access_denied": string;
+        "forgot_password_success": string;
+        "reset_password_success": string;
+        "invalid_reset_token": string;
+        "reset_password_mail_subject": string;
+        "reset_password_mail_text": string;
+        "account_deleted": string;
     };
     "validation": {
         "IS_STRING": string;

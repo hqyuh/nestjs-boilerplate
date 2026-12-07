@@ -14,7 +14,9 @@
       "trailingCommas": "es5",
       "arrowParentheses": "always",
       "bracketSpacing": true,
-      "bracketSameLine": false
+      "bracketSameLine": false,
+      "indentStyle": "space",
+      "indentWidth": 2
     }
   },
   "formatter": {

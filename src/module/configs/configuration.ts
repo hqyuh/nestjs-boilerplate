@@ -1,6 +1,6 @@
 import { registerAs } from '@nestjs/config';
 import { plainToClass, Transform } from 'class-transformer';
-import { IsEnum, IsNumber, IsOptional, IsString, validateSync } from 'class-validator';
+import { IsEnum, IsIn, IsNumber, IsNumberString, IsOptional, IsString, validateSync } from 'class-validator';
 
 enum Environment {
   Development = 'development',
@@ -20,6 +20,10 @@ class EnvironmentVariables {
 
   @IsString()
   API_PREFIX: string = 'api/v1';
+
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  SWAGGER_HIDE?: string;
 
   // Database Configuration
   @IsString()
@@ -81,6 +85,32 @@ class EnvironmentVariables {
   @IsString()
   REDIS_PREFIX: string = 'nest-boilerplate:';
 
+  // Mail Configuration
+  @IsOptional()
+  @IsString()
+  MAIL_HOST?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  MAIL_PORT?: string;
+
+  @IsOptional()
+  @IsString()
+  MAIL_USER?: string;
+
+  @IsOptional()
+  @IsString()
+  MAIL_PASS?: string;
+
+  @IsOptional()
+  @IsString()
+  MAIL_FROM?: string;
+
+  /** Frontend page that receives `?token=` from the reset password mail */
+  @IsOptional()
+  @IsString()
+  RESET_PASSWORD_URL?: string;
+
   @IsOptional()
   @IsString()
   GOOGLE_CLIENT_ID: string = '';
@@ -135,6 +165,7 @@ export default registerAs('app', () => ({
   port: parseInt(process.env.PORT, 10) || 3000,
   environment: process.env.NODE_ENV || 'development',
   apiPrefix: process.env.API_PREFIX || 'api/v1',
+  swaggerHide: (process.env.SWAGGER_HIDE ?? String(process.env.NODE_ENV === 'production')) === 'true',
 
   jwt: {
     secret: process.env.JWT_SECRET,
@@ -164,6 +195,16 @@ export default registerAs('app', () => ({
     password: process.env.REDIS_PASSWORD,
     keyPrefix: process.env.REDIS_PREFIX,
   },
+
+  mail: {
+    host: process.env.MAIL_HOST || 'localhost',
+    port: parseInt(process.env.MAIL_PORT, 10) || 587,
+    user: process.env.MAIL_USER || '',
+    pass: process.env.MAIL_PASS || '',
+    from: process.env.MAIL_FROM || process.env.MAIL_USER || 'no-reply@localhost',
+  },
+
+  resetPasswordUrl: process.env.RESET_PASSWORD_URL || 'http://localhost:3000/reset-password',
 
   google: {
     clientId: process.env.GOOGLE_CLIENT_ID || '',

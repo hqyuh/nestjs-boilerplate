@@ -1,5 +1,5 @@
 import { PaginateQuery } from 'nestjs-paginate';
-import { DeepPartial } from 'typeorm';
+import { DeepPartial, FindOptionsWhere } from 'typeorm';
 
 import { CreateUserDto } from '../dto/create-user.dto';
 import { UpdateUserByIdDto } from '../dto/update-user-by-id.dto';
@@ -22,4 +22,5 @@ export interface IUserService {
   updateUserById(id: string, updateUserDto: UpdateUserByIdDto): Promise<UserEntity>;
   create(data: DeepPartial<UserEntity>): Promise<UserEntity>;
   getOne(options: FindOptions<UserEntity>): Promise<UserEntity | null>;
+  getUserWithCredentials(where: FindOptionsWhere<UserEntity>): Promise<UserEntity | null>;
 }

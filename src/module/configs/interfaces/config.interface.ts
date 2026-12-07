@@ -38,14 +38,25 @@ export interface FacebookConfig {
   frontendRedirect: string;
 }
 
+export interface MailConfig {
+  host: string;
+  port: number;
+  user: string;
+  pass: string;
+  from: string;
+}
+
 export interface AppConfig {
   port: number;
   environment: string;
   apiPrefix: string;
+  swaggerHide: boolean;
   jwt: JWTConfig;
   cookie: CookieOptions;
   database: DatabaseConfig;
   redis: RedisConfig;
   google: GoogleConfig;
   facebook: FacebookConfig;
+  mail: MailConfig;
+  resetPasswordUrl: string;
 }

@@ -97,6 +97,28 @@ export class ChangePasswordDto {
   logoutAll?: boolean;
 }
 
+export class ForgotPasswordDto {
+  @ApiProperty({ description: 'Email' })
+  @IsString()
+  @IsEmail()
+  @IsNotEmpty()
+  email: string;
+}
+
+export class ResetPasswordDto {
+  @ApiProperty({ description: 'Token from the reset password mail' })
+  @IsString()
+  @IsNotEmpty()
+  token: string;
+
+  @ApiProperty({ description: 'New password' })
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(8)
+  @MaxLength(50)
+  newPassword: string;
+}
+
 export class AuthTokens {
   @ApiProperty({ description: 'Access Token' })
   @IsString()
